@@ -998,6 +998,8 @@
   .rg-tv-actions .rg-pill { padding: 4px 10px; font-size: 11px; }
   /* Split-flap board tile + sheet (2026-11-15): a small live copy of the board. */
   #content .room-grid .rg-sf { grid-column: span 3; }
+  #content .room-grid .rg-sonos { grid-column: span 3; cursor: default; }
+  .rg-sonos .rg-tv-actions { flex-wrap: wrap; }
   .sf-board { margin-top: 10px; background: #0b0b0c; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 8px 10px; font-family: var(--font-mono); font-size: 12px; line-height: 1.4; letter-spacing: 1px; color: #f2efe8; white-space: pre; overflow: hidden; text-align: center; }
   .sf-board div { min-height: 1.4em; }
   .sf-board .sf-off { color: var(--text-faint); letter-spacing: 0; }
@@ -3831,11 +3833,12 @@ const ROOM_EXTRA_TILES = {
   living: [
     { entityId: "fan.ceiling_fan", label: "Ceiling fan · Dreo", icon: "fan", row: "lights" },
     { entityId: "media_player.bravia_k_75xr70", label: "Sony TV", icon: "tv" },
+    { entityId: "media_player.chief", label: "Xbox", icon: "gamepad-2", metaEntity: "sensor.mjflanigan_now_playing" },
   ],
 };
 const extraStateCache = {};
 function isExtraEntity(entityId) {
-  return Object.values(ROOM_EXTRA_TILES).some(list => list.some(t => t.entityId === entityId));
+  return Object.values(ROOM_EXTRA_TILES).some(list => list.some(t => t.entityId === entityId || t.metaEntity === entityId));
 }
 function renderExtraTile(t) {
   const s = extraStateCache[t.entityId];
@@ -3844,12 +3847,72 @@ function renderExtraTile(t) {
   const pct = s.attributes && s.attributes.percentage;
   const value = s.state === "unavailable" ? "Unavailable" : on ? (t.entityId.startsWith("fan.") && pct ? pct + "%" : "On") : "Off";
   const since = sinceText(s.last_changed);
+  // metaEntity: a line under the name while on (the Xbox shows the game).
+  const m = on && t.metaEntity ? extraStateCache[t.metaEntity] : null;
+  const meta = m && !["unknown", "unavailable", ""].includes(m.state) ? esc(m.state) : since;
   return `<div class="dc-card rg-tile ${t.row === "lights" ? "rg-wide" : ""} ${on ? "is-on" : ""}" data-extra-toggle="${esc(t.entityId)}">
     <div class="rg-chip">${ico(t.icon, "i14")}</div>
     <div class="rg-val">${value}</div>
     <div class="rg-name">${esc(t.label)}</div>
-    ${since ? `<div class="lt-meta"><span>${since}</span></div>` : ""}
+    ${meta ? `<div class="lt-meta"><span>${meta}</span></div>` : ""}
   </div>`;
+}
+
+// Living room Sonos Arc Ultra + Sub Gen 4 (2026-11-21): volume, mute, Night
+// Sound, Speech Enhancement, Sub on/off and Sub level, straight from the HA
+// Sonos entities. Buttons act on the cached state; HA's state_changed redraws.
+const SONOS_LR = {
+  player: "media_player.living_room_living_room",
+  sub: "switch.living_room_living_room_subwoofer_enabled",
+  subGain: "number.living_room_living_room_sub_gain",
+  night: "switch.living_room_living_room_night_sound",
+  speech: "select.living_room_living_room_speech_enhancement",
+};
+function renderSonosTile() {
+  const c = extraStateCache, p = c[SONOS_LR.player];
+  if (!p) return "";
+  const a = p.attributes || {};
+  const off = ["off", "unavailable", "unknown"].includes(p.state);
+  const isOn = id => Boolean(c[id] && c[id].state === "on");
+  const gain = c[SONOS_LR.subGain] ? Math.round(parseFloat(c[SONOS_LR.subGain].state)) : null;
+  const speech = c[SONOS_LR.speech] ? c[SONOS_LR.speech].state : null;
+  const minus = ico("minus", "i14"), plus = ico("plus", "i14");
+  return `<div class="dc-card rg-tile rg-sonos ${p.state === "playing" ? "is-on" : ""}">
+    <div class="rg-chip">${ico("speaker", "i14")}</div>
+    <div class="rg-val">${off ? "Off" : a.is_volume_muted ? "Muted" : "Vol " + Math.round((a.volume_level || 0) * 100)}</div>
+    <div class="rg-name">Sonos Arc Ultra${a.source ? " · " + esc(a.source) : ""}</div>
+    <div class="rg-tv-actions">
+      <button class="rg-pill" data-sonos="vol-down">${minus}</button>
+      <button class="rg-pill" data-sonos="vol-up">${plus}</button>
+      <button class="rg-pill ${a.is_volume_muted ? "on" : ""}" data-sonos="mute">Mute</button>
+      <button class="rg-pill ${isOn(SONOS_LR.night) ? "on" : ""}" data-sonos="night">Night sound</button>
+      ${speech ? `<button class="rg-pill ${speech !== "off" ? "on" : ""}" data-sonos="speech">Speech: ${esc(speech)}</button>` : ""}
+    </div>
+    <div class="rg-tv-actions">
+      <button class="rg-pill ${isOn(SONOS_LR.sub) ? "on" : ""}" data-sonos="sub">Sub ${isOn(SONOS_LR.sub) ? "on" : "off"}</button>
+      ${gain === null ? "" : `<button class="rg-pill" data-sonos="gain-down">${minus}</button><span class="rg-vol-label">Sub level ${gain > 0 ? "+" : ""}${gain}</span><button class="rg-pill" data-sonos="gain-up">${plus}</button>`}
+    </div>
+  </div>`;
+}
+function sonosAction(act) {
+  const c = extraStateCache, p = c[SONOS_LR.player], ha = window.haClient;
+  if (!p || !ha || !ha.connected) return;
+  const a = p.attributes || {};
+  const call = (domain, service, id, data) => ha.callService(domain, service, id, data).catch(handleWriteError);
+  if (act === "vol-up" || act === "vol-down") {
+    const v = Math.max(0, Math.min(1, (a.volume_level || 0) + (act === "vol-up" ? 0.03 : -0.03)));
+    return call("media_player", "volume_set", SONOS_LR.player, { volume_level: Math.round(v * 100) / 100 });
+  }
+  if (act === "mute") return call("media_player", "volume_mute", SONOS_LR.player, { is_volume_muted: !a.is_volume_muted });
+  if (act === "night" || act === "sub") {
+    const id = SONOS_LR[act];
+    return call("switch", c[id] && c[id].state === "on" ? "turn_off" : "turn_on", id);
+  }
+  if (act === "speech") return call("select", "select_next", SONOS_LR.speech, { cycle: true });
+  if ((act === "gain-up" || act === "gain-down") && c[SONOS_LR.subGain]) {
+    const g = parseFloat(c[SONOS_LR.subGain].state) + (act === "gain-up" ? 1 : -1);
+    return call("number", "set_value", SONOS_LR.subGain, { value: Math.max(-15, Math.min(15, g)) });
+  }
 }
 
 // Track/artist/name text comes from outside (stream metadata, device names),
@@ -4040,7 +4103,7 @@ function renderRoomGrid(room) {
   if (room.media && room.media.entityId) media += renderMediaTile(room);
   media += extras.filter(t => t.row !== "lights").map(renderExtraTile).join("");
   if (room.tv && room.tv.entityId) media += renderTvTile(room);
-  if (currentRoom === "living") media += renderSplitflapTile();
+  if (currentRoom === "living") media += renderSonosTile() + renderSplitflapTile();
   if (room.climateDeviceId) media += renderClimate(room);
   const aq = room.airQuality;
   if (aq && aq.pm25 != null) {
@@ -4204,6 +4267,7 @@ function wireInteractions(room) {
     track.addEventListener("click", e => e.stopPropagation());
   });
   document.querySelectorAll("[data-sf-open]").forEach(el => el.addEventListener("click", openSplitflapSheet));
+  document.querySelectorAll("[data-sonos]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); sonosAction(el.dataset.sonos); }));
   document.querySelectorAll("[data-extra-toggle]").forEach(el => {
     el.addEventListener("click", () => {
       const id = el.dataset.extraToggle;
@@ -5202,8 +5266,9 @@ async function hydrateStatesFromHA(client) {
     if (state) ROOMS[roomId].tv = haStateToTvItem(entityId, state);
   }
   for (const list of Object.values(ROOM_EXTRA_TILES)) {
-    for (const t of list) { const state = stateById.get(t.entityId); if (state) extraStateCache[t.entityId] = state; }
+    for (const t of list) for (const id of [t.entityId, t.metaEntity].filter(Boolean)) { const state = stateById.get(id); if (state) extraStateCache[id] = state; }
   }
+  for (const id of Object.values(SONOS_LR)) { const s = stateById.get(id); if (s) extraStateCache[id] = s; }
   { const porch = stateById.get(SECURITY_PORCH_ENTITY); if (porch) extraStateCache[SECURITY_PORCH_ENTITY] = porch; }
   { const sf = stateById.get(SPLITFLAP_TV); if (sf) extraStateCache[SPLITFLAP_TV] = sf; }
   for (const id of Object.values(THERMO_HA)) { const s = stateById.get(id); if (s) extraStateCache[id] = s; }
@@ -5284,7 +5349,11 @@ async function initLiveData() {
       }
       if (isExtraEntity(entityId)) {
         extraStateCache[entityId] = newState;
-        if ((ROOM_EXTRA_TILES[currentRoom] || []).some(t => t.entityId === entityId)) renderContent();
+        if ((ROOM_EXTRA_TILES[currentRoom] || []).some(t => t.entityId === entityId || t.metaEntity === entityId)) renderContent();
+      }
+      if (Object.values(SONOS_LR).includes(entityId)) {
+        extraStateCache[entityId] = newState;
+        if (currentRoom === "living") renderContent();
       }
       const loc = entityLocations.get(entityId);
       if (loc) {
