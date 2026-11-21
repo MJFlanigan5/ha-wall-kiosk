@@ -54,6 +54,8 @@ SESSION_TTL = 60 * 60 * 24 * 30  # 30 days — a wall kiosk/phone should stay lo
 # Key link (2026-11-21): opening /key/<this value> starts a 30-day session.
 # Empty means the link is off.
 KEY_LINK = os.environ.get("FOYER_KEY_LINK", "")
+# Addresses the Cloudflare tunnel connects from (cloudflared on TrueNAS).
+TUNNEL_IPS = set(os.environ.get("FOYER_TUNNEL_IPS", "192.168.2.60").split(","))
 
 PAGE_STYLE = """
 <style>
@@ -239,10 +241,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # CF-Ray as X-Foyer-Cf; every visit through the Cloudflare tunnel has
         # them, so their absence plus a private client address means the
         # request came from the home network.
+        # Second check, so a tunnel visit is never "home" even if those
+        # headers were missing: the tunnel (cloudflared on TrueNAS) connects
+        # from these addresses, and they never count as home.
         if self.headers.get("X-Foyer-Cf"):
             return False
+        ip = self.headers.get("X-Foyer-Ip", "")
+        if ip in TUNNEL_IPS:
+            return False
         try:
-            return ipaddress.ip_address(self.headers.get("X-Foyer-Ip", "")).is_private
+            return ipaddress.ip_address(ip).is_private
         except ValueError:
             return False
 
