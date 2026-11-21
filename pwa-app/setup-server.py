@@ -38,6 +38,7 @@ reach it, never exposed directly.
 """
 import hmac
 import http.server
+import ipaddress
 import json
 import os
 import secrets
@@ -50,6 +51,9 @@ HTPASSWD_PATH = "/etc/nginx/auth/.htpasswd"
 SESSIONS_PATH = "/etc/nginx/auth/sessions.json"
 SESSION_COOKIE = "foyer_session"
 SESSION_TTL = 60 * 60 * 24 * 30  # 30 days — a wall kiosk/phone should stay logged in
+# Key link (2026-11-21): opening /key/<this value> starts a 30-day session.
+# Empty means the link is off.
+KEY_LINK = os.environ.get("FOYER_KEY_LINK", "")
 
 PAGE_STYLE = """
 <style>
@@ -230,6 +234,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         morsel = cookie.get(SESSION_COOKIE)
         return morsel.value if morsel else None
 
+    def _is_home(self):
+        # No login at home (2026-11-21). nginx forwards CF-Connecting-IP and
+        # CF-Ray as X-Foyer-Cf; every visit through the Cloudflare tunnel has
+        # them, so their absence plus a private client address means the
+        # request came from the home network.
+        if self.headers.get("X-Foyer-Cf"):
+            return False
+        try:
+            return ipaddress.ip_address(self.headers.get("X-Foyer-Ip", "")).is_private
+        except ValueError:
+            return False
+
     def _is_authenticated(self):
         token = self._current_session_token()
         if not token:
@@ -244,11 +260,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # reachable directly from outside the container either way, since
         # this process only binds 127.0.0.1.
         if path == "/auth-check":
-            self._respond(200 if self._is_authenticated() else 401, "")
+            self._respond(200 if self._is_authenticated() or self._is_home() else 401, "")
+            return
+
+        if path.startswith("/key/"):
+            if KEY_LINK and hmac.compare_digest(path[len("/key/"):].encode(), KEY_LINK.encode()):
+                token = self._start_session()
+                self._redirect("/", {"Set-Cookie": self._session_cookie_header(token)})
+            else:
+                self._respond(401, render(LOGIN_FORM, error="That link isn't valid."))
             return
 
         if path == "/login":
-            if self._is_authenticated():
+            if self._is_authenticated() or self._is_home():
                 self._redirect("/")
                 return
             self._respond(200, render(LOGIN_FORM))
