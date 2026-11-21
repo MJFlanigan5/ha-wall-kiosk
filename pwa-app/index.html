@@ -5490,26 +5490,42 @@ async function initLiveData() {
 // never on a normal app load for an already-configured device.
 const FIRST_RUN_SEEN_KEY = "ha_foyer_first_run_seen";
 
-if (HAConfig.isConfigured()) {
-  initLiveData();
-} else {
-  showOnboarding(async () => {
-    await initLiveData();
-    if (!localStorage.getItem(FIRST_RUN_SEEN_KEY)) {
-      localStorage.setItem(FIRST_RUN_SEEN_KEY, "1");
-      openAdmin();
-    }
-  });
+// Device auto-fill (2026-11-21): a device at home or logged in gets the HA
+// and Homey connection from the server, so a new browser skips the setup
+// screen. Never overwrites a connection the device already has.
+async function fillDeviceConfig() {
+  if (HAConfig.isConfigured() && HomeyConfig.isConfigured()) return;
+  try {
+    const r = await fetch("/device-config", { credentials: "same-origin", cache: "no-store" });
+    if (!r.ok) return;
+    const c = await r.json();
+    if (!HAConfig.isConfigured() && c.ha_url && c.ha_token) HAConfig.set(c.ha_url, c.ha_token);
+    if (!HomeyConfig.isConfigured() && c.homey_url && c.homey_token) HomeyConfig.set(c.homey_url, c.homey_token);
+  } catch (e) { console.error("device-config failed", e); }
 }
 
-if (HomeyConfig.isConfigured()) {
-  const { url, token } = HomeyConfig.get();
-  window.homeyClient = new HomeyClient(url, token);
-  pollDiningRoomAQ();
-  setInterval(pollDiningRoomAQ, 5 * 60 * 1000);
-  pollHomeyHealthScore();
-  setInterval(pollHomeyHealthScore, 5 * 60 * 1000);
-}
+fillDeviceConfig().then(() => {
+  if (HAConfig.isConfigured()) {
+    initLiveData();
+  } else {
+    showOnboarding(async () => {
+      await initLiveData();
+      if (!localStorage.getItem(FIRST_RUN_SEEN_KEY)) {
+        localStorage.setItem(FIRST_RUN_SEEN_KEY, "1");
+        openAdmin();
+      }
+    });
+  }
+
+  if (HomeyConfig.isConfigured()) {
+    const { url, token } = HomeyConfig.get();
+    window.homeyClient = new HomeyClient(url, token);
+    pollDiningRoomAQ();
+    setInterval(pollDiningRoomAQ, 5 * 60 * 1000);
+    pollHomeyHealthScore();
+    setInterval(pollHomeyHealthScore, 5 * 60 * 1000);
+  }
+});
 
 async function pollDiningRoomAQ() {
   if (!window.homeyClient) return;

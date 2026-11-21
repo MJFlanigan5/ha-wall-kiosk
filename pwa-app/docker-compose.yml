@@ -14,6 +14,9 @@ services:
       SPLITFLAP_URL: ${SPLITFLAP_URL:-}
       SPLITFLAP_API_KEY: ${SPLITFLAP_API_KEY:-}
       FOYER_KEY_LINK: ${FOYER_KEY_LINK:-}
+      FOYER_HA_TOKEN: ${FOYER_HA_TOKEN:-}
+      FOYER_HOMEY_URL: ${FOYER_HOMEY_URL:-}
+      FOYER_HOMEY_TOKEN: ${FOYER_HOMEY_TOKEN:-}
     volumes:
       # Without this, the login only ever lived in the container's own
       # writable layer — every redeploy (docker compose up --build,

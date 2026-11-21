@@ -54,6 +54,15 @@ SESSION_TTL = 60 * 60 * 24 * 30  # 30 days — a wall kiosk/phone should stay lo
 # Key link (2026-11-21): opening /key/<this value> starts a 30-day session.
 # Empty means the link is off.
 KEY_LINK = os.environ.get("FOYER_KEY_LINK", "")
+# Device auto-fill (2026-11-21): /device-config hands a device that is at
+# home or logged in the HA and Homey connection, so a new browser skips the
+# one-time setup screen.
+DEVICE_CONFIG = {
+    "ha_url": os.environ.get("FOYER_DEVICE_HA_URL", "wss://home.mjflanigan.com/api/websocket"),
+    "ha_token": os.environ.get("FOYER_HA_TOKEN", ""),
+    "homey_url": os.environ.get("FOYER_HOMEY_URL", ""),
+    "homey_token": os.environ.get("FOYER_HOMEY_TOKEN", ""),
+}
 # Addresses the Cloudflare tunnel connects from (cloudflared on TrueNAS).
 TUNNEL_IPS = set(os.environ.get("FOYER_TUNNEL_IPS", "192.168.2.60").split(","))
 
@@ -269,6 +278,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # this process only binds 127.0.0.1.
         if path == "/auth-check":
             self._respond(200 if self._is_authenticated() or self._is_home() else 401, "")
+            return
+
+        if path == "/device-config":
+            # nginx already gates this path; checked here too so it never
+            # answers without a session or a home request.
+            if not (self._is_authenticated() or self._is_home()):
+                self._respond(401, "")
+                return
+            body = json.dumps(DEVICE_CONFIG).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         if path.startswith("/key/"):
