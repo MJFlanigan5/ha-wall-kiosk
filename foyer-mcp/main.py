@@ -85,8 +85,25 @@ _STATE = """
 """
 
 
+# While a dry-run press is in progress, writes to Homey and the split-flap board
+# are recorded and answered here instead of being sent (2026-11-23: the HA hook
+# alone let Homey moods/flows and board controls fire for real).
+_dry = False
+_dry_writes: list[dict] = []
+
+
+def _is_side_write(req) -> bool:
+    if req.method in ("GET", "HEAD", "OPTIONS"):
+        return False
+    return req.url.startswith(FOYER_URL + "/splitflap/") or bool(HOMEY_URL and req.url.startswith(HOMEY_URL))
+
+
 async def _route(route):
     req = route.request
+    if _dry and _is_side_write(req):
+        _dry_writes.append({"method": req.method, "url": req.url.split("?", 1)[0], "sent": False})
+        await route.fulfill(status=200, content_type="application/json", body="{}")
+        return
     if req.url.startswith(FOYER_URL):
         await route.continue_(headers={**req.headers, "x-foyer-agent-token": FOYER_TOKEN})
     else:
@@ -171,16 +188,26 @@ async def foyer_press(text: str, send: bool = False) -> dict:
     returned but not sent. Pass send=True to actually fire them. If the
     ambient screen's overlay blocks a control, navigate to the room first.
     """
+    global _dry
     page = await _page_ready()
+    # The page reloads itself (4 am, foyer_reload), which drops the hook, so
+    # install it again before every press and refuse a dry run without it.
+    if not await page.evaluate(_HOOK) and not send:
+        raise RuntimeError("Dry-run hook not installed (haClient missing); refusing to press")
     await page.evaluate("(s) => { window.__calls = []; window.__send = s; }", send)
     target = page.get_by_role("button", name=text, exact=True)
     if await target.count() == 0:
         target = page.get_by_text(text, exact=True)
     if await target.count() == 0:
         raise ValueError(f"No visible control with text {text!r}")
-    await target.first.click(timeout=5000)
-    await page.wait_for_timeout(700)
-    calls = await page.evaluate("window.__calls || []")
+    _dry_writes.clear()
+    _dry = not send
+    try:
+        await target.first.click(timeout=5000)
+        await page.wait_for_timeout(700)
+    finally:
+        _dry = False
+    calls = await page.evaluate("window.__calls || []") + list(_dry_writes)
     await page.evaluate("window.__send = false")
     return {"calls": calls, "state": await page.evaluate(_STATE)}
 

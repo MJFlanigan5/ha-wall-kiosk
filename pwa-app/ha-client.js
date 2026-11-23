@@ -89,6 +89,10 @@ class HAClient {
 
       ws.onclose = () => {
         if (ws !== this.ws) return; // stale socket superseded after a fresh connect()
+        clearInterval(this._pingTimer);
+        // Closed before auth_ok (HA restarting): settle this attempt so the
+        // next connect() opens a new socket instead of waiting on it forever.
+        if (!this.connected) reject(new Error("HA connection closed before auth"));
         this._setConnected(false);
         this._rejectAllPending(new Error("HA connection closed"));
         this._scheduleReconnect();
@@ -107,6 +111,24 @@ class HAClient {
           this._setConnected(true);
           this._reconnectDelay = 1000;
           this._subscribeStateChanged();
+          // Heartbeat (2026-11-23): after a Wi-Fi roam the socket can stay
+          // half-open with no close event, showing frozen states for hours.
+          // No pong within 10 s means the socket is dead: close it and reconnect.
+          clearInterval(this._pingTimer);
+          this._pingTimer = setInterval(() => {
+            if (ws !== this.ws || !this.connected) return;
+            this._send({ type: "ping" }).catch(() => {
+              if (ws !== this.ws) return;
+              // Don't wait for a close handshake a dead socket may never finish:
+              // drop it now (its late onclose is ignored as stale) and reconnect.
+              clearInterval(this._pingTimer);
+              this.ws = null;
+              try { ws.close(); } catch {}
+              this._setConnected(false);
+              this._rejectAllPending(new Error("HA connection lost"));
+              this._scheduleReconnect();
+            });
+          }, 30000);
           resolve();
           return;
         }
@@ -120,6 +142,13 @@ class HAClient {
         if (msg.type === "event" && msg.event?.event_type === "state_changed") {
           const { entity_id, new_state } = msg.event.data;
           for (const fn of this.stateListeners) fn(entity_id, new_state);
+          return;
+        }
+
+        if (msg.type === "pong" && this.pending.has(msg.id)) {
+          const { resolve: res } = this.pending.get(msg.id);
+          this.pending.delete(msg.id);
+          res();
           return;
         }
 

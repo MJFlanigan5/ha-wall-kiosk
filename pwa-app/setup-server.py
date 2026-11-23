@@ -54,6 +54,11 @@ SESSION_TTL = 60 * 60 * 24 * 30  # 30 days — a wall kiosk/phone should stay lo
 # Key link (2026-11-21): opening /key/<this value> starts a 30-day session.
 # Empty means the link is off.
 KEY_LINK = os.environ.get("FOYER_KEY_LINK", "")
+# A short key link could be guessed, and it leads to the HA token, so it must be
+# at least 32 URL-safe characters; anything else switches the link off.
+if KEY_LINK and (len(KEY_LINK) < 32 or not all(c.isalnum() or c in "-_" for c in KEY_LINK)):
+    print("FOYER_KEY_LINK is shorter than 32 URL-safe characters; key link disabled", flush=True)
+    KEY_LINK = ""
 # Device auto-fill (2026-11-21): /device-config hands a device that is at
 # home or logged in the HA and Homey connection, so a new browser skips the
 # one-time setup screen.
@@ -276,14 +281,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # Internal-only in nginx (see nginx-postsetup.conf) — never
         # reachable directly from outside the container either way, since
         # this process only binds 127.0.0.1.
+        # Before setup nginx passes client headers through unchanged, so the
+        # home check can be faked; nothing is open until a login exists.
         if path == "/auth-check":
-            self._respond(200 if self._is_authenticated() or self._is_home() else 401, "")
+            ok = already_configured() and (self._is_authenticated() or self._is_home())
+            self._respond(200 if ok else 401, "")
             return
 
         if path == "/device-config":
-            # nginx already gates this path; checked here too so it never
-            # answers without a session or a home request.
-            if not (self._is_authenticated() or self._is_home()):
+            # The HA and Homey tokens go only to a logged-in device (login or
+            # key link), never to "any device at home" (2026-11-23 review:
+            # guest phones, TVs and IoT devices are at home too).
+            if not (already_configured() and self._is_authenticated()):
                 self._respond(401, "")
                 return
             body = json.dumps(DEVICE_CONFIG).encode("utf-8")

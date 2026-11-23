@@ -7,7 +7,10 @@
 // the first one was silently invisible on reload — that's the bug this
 // rewrite fixes. Revisit cache-first once the app stops changing this
 // fast; for now, staleness is worse than the offline-resilience tradeoff.
-const CACHE_NAME = "ha-wall-kiosk-pwa-v2";
+// v3 (2026-11-23): drops the v2 cache, which could hold /device-config (HA + Homey tokens).
+const CACHE_NAME = "ha-wall-kiosk-pwa-v3";
+// Never cached: live data, login and anything that returns credentials.
+const NO_CACHE = ["/splitflap/", "/device-config", "/key/", "/login", "/logout", "/setup", "/auth-check"];
 const APP_SHELL = [
   "./index.html",
   "./config.js",
@@ -39,13 +42,14 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  // Split-flap board API: live stream and writes, never cached.
-  if (url.pathname.startsWith("/splitflap/")) return;
+  if (event.request.method !== "GET" || NO_CACHE.some((p) => url.pathname.startsWith(p))) return;
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
         return response;
       })
       .catch(() => caches.match(event.request))
