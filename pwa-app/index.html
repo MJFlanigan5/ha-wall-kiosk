@@ -3127,10 +3127,18 @@ async function checkHaAutomations() {
     }));
 }
 
+// system_log/list is admin-only. Foyer runs as the limited "Foyer" HA user
+// since 11-21, so HA refuses it and logs "Unauthorized" on every poll.
+// Stop asking after the first refusal (until the page reloads).
+let haErrorLogDenied = false;
 async function checkHaErrorLog() {
-  if (!window.haClient || !window.haClient.connected) return [];
+  if (haErrorLogDenied || !window.haClient || !window.haClient.connected) return [];
   let entries;
-  try { entries = await window.haClient.getSystemLog(); } catch (e) { console.error(e); return []; }
+  try { entries = await window.haClient.getSystemLog(); } catch (e) {
+    if (/unauthorized/i.test(String(e && e.message))) haErrorLogDenied = true;
+    else console.error(e);
+    return [];
+  }
   return entries
     .filter(e => e.level === "ERROR")
     .slice(0, 8) // system_log/list is already newest-first
