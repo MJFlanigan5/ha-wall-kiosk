@@ -1010,6 +1010,15 @@
   .sf-send .confirm-card-btn { flex: 0 0 96px; }
   .sf-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   .sf-chips .dc-pill { cursor: pointer; }
+  .ask-card { max-width: 560px; width: 100%; }
+  .ask-log { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; margin: 6px 0 14px; }
+  .ask-log:empty { display: none; }
+  .ask-msg { padding: 9px 12px; border-radius: 12px; font-size: 15px; line-height: 1.4; max-width: 88%; white-space: pre-wrap; }
+  .ask-msg.you { align-self: flex-end; background: var(--accent); color: var(--base); }
+  .ask-msg.house { align-self: flex-start; background: var(--base); color: var(--text); border: 1px solid var(--hairline); }
+  .ask-msg.wait { opacity: 0.6; }
+  .ask-card .sf-send textarea { text-transform: none; font-family: inherit; font-size: 15px; }
+  .ask-card .sf-send .confirm-card-btn { flex: 0 0 80px; }
   .rg-tv-open { grid-column: span 2; grid-row: span 2; display: flex; flex-direction: column; gap: 8px; }
   .rg-tv-open .dc-grid { display: block; }
   .rg-tv-close { align-self: flex-start; }
@@ -1333,6 +1342,27 @@
       <div class="confirm-card-title" id="confirmCardTitle"></div>
       <div class="confirm-card-message" id="confirmCardMessage"></div>
       <div class="confirm-card-actions" id="confirmCardActions"></div>
+    </div>
+  </div>
+
+  <div class="confirm-card-overlay" id="askOverlay">
+    <div class="confirm-card ask-card">
+      <div class="confirm-card-title">Ask the house</div>
+      <div class="ask-log" id="askLog"></div>
+      <div class="sf-chips" id="askChips">
+        <button class="dc-pill" data-ask-q="What lights are on?">What lights are on?</button>
+        <button class="dc-pill" data-ask-q="What's the weather tomorrow?">Weather tomorrow?</button>
+        <button class="dc-pill" data-ask-q="What's the temperature inside?">Inside temperature?</button>
+      </div>
+      <div class="sf-send">
+        <textarea id="askText" rows="2" maxlength="500" placeholder="Ask anything about the house"></textarea>
+        <button class="confirm-card-btn" id="askMicBtn" hidden>Talk</button>
+        <button class="confirm-card-btn primary" id="askSendBtn">Ask</button>
+      </div>
+      <div class="confirm-card-actions">
+        <button class="confirm-card-btn" id="askNewBtn">New chat</button>
+        <button class="confirm-card-btn" id="askCloseBtn">Close</button>
+      </div>
     </div>
   </div>
 
@@ -1766,8 +1796,11 @@ function renderRail() {
   const moreIds = moreRooms.concat(RAIL_MORE_PAGES.map(p => p[0]));
   const moreActive = moreIds.includes(currentRoom) ? "active" : "";
   const moreHtml = `<button class="rail-item ${moreActive} ${railMoreOpen ? "is-open" : ""}" data-rail-more title="More">${healthDot}<div class="icon-wrap">${ico("layout-grid", "i20")}</div><span class="label">More</span></button>`;
-  rail.insertAdjacentHTML("beforeend", `<div class="rail-divider"></div>` + securityHtml + musicHtml + moreHtml);
-  mobileRail.insertAdjacentHTML("beforeend", powerHtml + securityHtml + musicHtml + sensorsHtml + healthHtml + remoteHtml + settingsHtml);
+  // Ask (2026-11-30, Mike): opens the Claude chat sheet over any page, so it is not a data-room destination.
+  const askHtml = `<button class="rail-item" data-ask title="Ask the house"><div class="icon-wrap">${ico("message-circle", "i20")}</div><span class="label">Ask</span></button>`;
+  rail.insertAdjacentHTML("beforeend", `<div class="rail-divider"></div>` + securityHtml + musicHtml + askHtml + moreHtml);
+  mobileRail.insertAdjacentHTML("beforeend", powerHtml + securityHtml + musicHtml + askHtml + sensorsHtml + healthHtml + remoteHtml + settingsHtml);
+  document.querySelectorAll("[data-ask]").forEach(el => el.addEventListener("click", openAskSheet));
 
   let panel = document.getElementById("railMore");
   if (!panel) {
@@ -4068,6 +4101,76 @@ async function openSplitflapSheet() {
     showErrorToast("Can't reach the board right now");
   }
 }
+// Ask the house (2026-11-30, Mike): typed questions go to HA's Assist with the
+// Claude conversation agent, the same assistant the living room Voice PE uses,
+// so it knows the house and can act on exposed entities. conversation_id keeps
+// follow-ups in one chat until "New chat" or 10 min idle.
+const ASK_AGENT = "conversation.claude_conversation";
+const ask = { conversationId: null, lastAt: 0, busy: false };
+function askAdd(cls, text) {
+  const log = document.getElementById("askLog");
+  const el = document.createElement("div");
+  el.className = "ask-msg " + cls;
+  el.textContent = text;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+function openAskSheet() {
+  if (Date.now() - ask.lastAt > 600000) { ask.conversationId = null; document.getElementById("askLog").innerHTML = ""; }
+  document.getElementById("askOverlay").classList.add("visible");
+  document.getElementById("askText").focus();
+}
+async function askSend(text) {
+  text = (text || "").trim();
+  if (!text || ask.busy) return;
+  if (!window.haClient || !window.haClient.connected) { showErrorToast("Not connected to Home Assistant"); return; }
+  ask.busy = true;
+  document.getElementById("askText").value = "";
+  askAdd("you", text);
+  const wait = askAdd("house wait", "Thinking…");
+  try {
+    const res = await window.haClient._send({ type: "conversation/process", text, agent_id: ASK_AGENT, conversation_id: ask.conversationId }, 60000);
+    ask.conversationId = res.conversation_id || ask.conversationId;
+    const speech = res.response && res.response.speech && res.response.speech.plain && res.response.speech.plain.speech;
+    wait.textContent = speech || "Done.";
+  } catch (err) {
+    console.error(err);
+    wait.textContent = "Sorry, I couldn't get an answer (" + (err.message || "error") + ").";
+  }
+  wait.classList.remove("wait");
+  ask.lastAt = Date.now();
+  ask.busy = false;
+}
+document.getElementById("askSendBtn").addEventListener("click", () => askSend(document.getElementById("askText").value));
+document.getElementById("askText").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); askSend(e.target.value); }
+});
+document.getElementById("askChips").addEventListener("click", e => {
+  const chip = e.target.closest("[data-ask-q]");
+  if (chip) askSend(chip.dataset.askQ);
+});
+document.getElementById("askNewBtn").addEventListener("click", () => { ask.conversationId = null; document.getElementById("askLog").innerHTML = ""; document.getElementById("askText").focus(); });
+document.getElementById("askCloseBtn").addEventListener("click", () => document.getElementById("askOverlay").classList.remove("visible"));
+document.getElementById("askOverlay").addEventListener("click", e => { if (e.target.id === "askOverlay") e.target.classList.remove("visible"); });
+// Talk button only where the browser has speech recognition (Safari/Chrome).
+(() => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return;
+  const btn = document.getElementById("askMicBtn");
+  btn.hidden = false;
+  btn.addEventListener("click", () => {
+    const rec = new SR();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    btn.textContent = "Listening…";
+    rec.onresult = ev => askSend(ev.results[0][0].transcript);
+    rec.onerror = () => showErrorToast("Didn't catch that");
+    rec.onend = () => { btn.textContent = "Talk"; };
+    rec.start();
+  });
+})();
+
 document.getElementById("sfCloseBtn").addEventListener("click", () => document.getElementById("sfOverlay").classList.remove("visible"));
 document.getElementById("sfOverlay").addEventListener("click", e => { if (e.target.id === "sfOverlay") e.target.classList.remove("visible"); });
 document.getElementById("sfSendBtn").addEventListener("click", async e => {
