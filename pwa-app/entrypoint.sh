@@ -94,6 +94,27 @@ else
   rm -f /etc/nginx/splitflap.conf
 fi
 
+# Healthchecks (LXC 109) proxy for the Health page's Scheduled jobs tile.
+# Read-only API key, added here so it never reaches the browser; GET only.
+if [ -n "$HEALTHCHECKS_URL" ] && [ -n "$HEALTHCHECKS_READONLY_KEY" ]; then
+  case "$HEALTHCHECKS_URL$HEALTHCHECKS_READONLY_KEY" in
+    *[!A-Za-z0-9_:/.-]*) echo "ERROR: HEALTHCHECKS_URL/HEALTHCHECKS_READONLY_KEY contain unexpected characters." >&2; exit 1;;
+  esac
+  cat > /etc/nginx/healthchecks.conf <<EOF
+location = /jobs/checks {
+    limit_except GET { deny all; }
+    proxy_pass $HEALTHCHECKS_URL/api/v3/checks/;
+    proxy_set_header X-Api-Key "$HEALTHCHECKS_READONLY_KEY";
+    proxy_ssl_verify off;
+    proxy_read_timeout 15s;
+    add_header Cache-Control "no-store";
+}
+EOF
+  echo "Healthchecks proxy enabled."
+else
+  rm -f /etc/nginx/healthchecks.conf
+fi
+
 python3 /setup-server.py &
 
 exec "$@"

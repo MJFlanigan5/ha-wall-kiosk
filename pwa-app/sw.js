@@ -10,7 +10,7 @@
 // v3 (2026-11-23): drops the v2 cache, which could hold /device-config (HA + Homey tokens).
 const CACHE_NAME = "ha-wall-kiosk-pwa-v3";
 // Never cached: live data, login and anything that returns credentials.
-const NO_CACHE = ["/splitflap/", "/device-config", "/key/", "/login", "/logout", "/setup", "/auth-check"];
+const NO_CACHE = ["/splitflap/", "/jobs/", "/device-config", "/key/", "/login", "/logout", "/setup", "/auth-check"];
 const APP_SHELL = [
   "./index.html",
   "./config.js",

@@ -3290,6 +3290,7 @@ async function refreshHealthBody() {
   try { findings = await runHealthChecks(); } catch (e) { console.error(e); return; }
   healthLastFindings = findings;
   healthLastCheckedAt = Date.now();
+  jobsChecks = await fetchJobsChecks();
   const countChanged = findings.length !== healthFindingCount;
   healthFindingCount = findings.length;
   if (countChanged) renderRail();
@@ -3311,7 +3312,46 @@ function escapeHealthText(s) {
 // (tap to list its findings), then what's fine. The "good" row only lists
 // what Foyer can check itself; restart actions aren't offered because
 // Foyer has no safe API for them.
-let healthOpenSystem = null; // "ha" | "homey" | null
+let healthOpenSystem = null; // "ha" | "homey" | "jobs" | null
+
+// Scheduled jobs tile: every cron job / LaunchAgent / TrueNAS job reports to
+// Healthchecks (LXC 109). nginx adds a read-only key at /jobs/checks; null
+// when the proxy isn't configured or Healthchecks doesn't answer.
+let jobsChecks = null;
+async function fetchJobsChecks() {
+  try {
+    const r = await fetch("/jobs/checks", { credentials: "same-origin", cache: "no-store" });
+    if (!r.ok) return null;
+    return (await r.json()).checks || null;
+  } catch (e) { return null; }
+}
+const jobProblem = c => c.status === "down" || c.status === "grace";
+function jobAgo(iso) {
+  if (!iso) return "never ran";
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+}
+function renderJobsTile() {
+  if (!jobsChecks) return "";
+  const bad = jobsChecks.filter(jobProblem);
+  const active = jobsChecks.filter(c => c.status !== "paused").length;
+  return `<div class="dc-card rg-tile up-s2 ${bad.length ? "up-warn" : "up-ok"} ${healthOpenSystem === "jobs" ? "up-open" : ""}" data-up-tap data-health-sys="jobs">
+      <div class="rg-name">Scheduled jobs</div>
+      <div class="rg-val">${bad.length ? `${bad.length} of ${active} failing or late` : `All ${active} on time`}</div>
+      <div class="rg-name up-clamp">${bad.slice(0, 3).map(c => escapeHealthText(c.name)).join(", ") || "Tap to see every job"}</div>
+    </div>`;
+}
+function renderJobsList() {
+  const order = { down: 0, grace: 1, started: 2, up: 3, new: 4, paused: 5 };
+  const label = { down: "Failed or missed", grace: "Late", started: "Running", up: "OK", new: "Not run yet", paused: "Paused" };
+  const rows = [...jobsChecks].sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.name.localeCompare(b.name));
+  return `<div class="kv-section" style="margin-top:14px">${rows.map(c => `
+      <div class="kv-row">
+        <div class="kv-left"><span class="up-dot" style="background:${jobProblem(c) ? "#ef6b6b" : c.status === "up" || c.status === "started" ? "#5fd38a" : "#8b8d94"}"></span><div class="kv-name">${escapeHealthText(c.name)}</div></div>
+        <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${label[c.status] || escapeHealthText(c.status)} · ${jobAgo(c.last_ping)} · ${escapeHealthText((c.tags || "").split(" ")[0])}${c.schedule ? ` · ${escapeHealthText(c.schedule)}` : ""}</div>
+      </div>`).join("")}</div>`;
+}
+
 function renderHealthBodyDom() {
   const body = document.getElementById("healthBody");
   if (!body) return;
@@ -3333,7 +3373,8 @@ function renderHealthBodyDom() {
   const dot = (ok, text) => `<span class="up-dot" style="background:${ok ? "#5fd38a" : "#ef6b6b"}"></span>${text}`;
   const haUp = !!(window.haClient && window.haClient.connected);
   const homeyUp = !!window.homeyClient && homeyHealthScore != null;
-  const open = healthOpenSystem ? sys(healthOpenSystem) : [];
+  const open = healthOpenSystem && healthOpenSystem !== "jobs" ? sys(healthOpenSystem) : [];
+  const jobsTile = renderJobsTile();
   body.innerHTML = `
     <div class="room-grid up-grid">
       <div class="dc-card rg-tile up-s2 up-r2 up-score">
@@ -3343,14 +3384,16 @@ function renderHealthBodyDom() {
       </div>
       ${sysTile("homey", "Homey")}
       ${sysTile("ha", "Home Assistant")}
-      <div class="dc-card rg-tile up-s4"><div class="rg-label up-inline">Good</div>
+      ${jobsTile}
+      <div class="dc-card rg-tile ${jobsTile ? "up-s2" : "up-s4"}"><div class="rg-label up-inline">Good</div>
         <div class="up-good">${dot(haUp, "HA connected")}${dot(homeyUp, "Homey answering")}${!isNaN(haScore) ? dot(haScore >= 60, `HA score ${Math.round(haScore)}`) : ""}${homeyHealthScore != null ? dot(homeyHealthScore >= 60, `Homey score ${Math.round(homeyHealthScore)}`) : ""}</div></div>
     </div>
     ${open.length ? `<div class="kv-section" style="margin-top:14px">${open.map(f => `
       <div class="kv-row">
         <div class="kv-left"><div class="kv-icon">${ico(f.icon, "i18")}</div><div class="kv-name">${escapeHealthText(f.title)}${f.isNew ? ` <span class="badge fault">NEW</span>` : ""}</div></div>
         <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${escapeHealthText(f.detail)}</div>
-      </div>`).join("")}</div>` : ""}`;
+      </div>`).join("")}</div>` : ""}
+    ${healthOpenSystem === "jobs" && jobsChecks ? renderJobsList() : ""}`;
   icons(body);
   body.querySelectorAll("[data-health-sys]").forEach(el => el.addEventListener("click", () => {
     healthOpenSystem = healthOpenSystem === el.dataset.healthSys ? null : el.dataset.healthSys;
