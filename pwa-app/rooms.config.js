@@ -134,7 +134,7 @@ const ROOM_ENTITY_MAP = {
     // Rocco Ceiling's HA light entities were MQTT/Homie ghosts and are deleted
     // (neither HA nor Homey has a real light for this room, verified 2026-10-14).
     // 2026-12-02: the LIFX guest bath east ceiling is the nearest real light.
-    lighting: ["light.guest_bathroom_east_guest_bathroom_east_ceiling"],
+    lighting: ["light.guest_bathroom_east_guest_bathroom_east_ceiling", "light.wiz_rgbw_tunable_88d2c4"], // + guest shower WiZ (added to HA 2026-12-02)
     media_player: "media_player.bedroom_3_speaker",
     airQuality: { pm25: "sensor.bedroom_3_air_quality_pm25", temp: "sensor.bedroom_3_air_quality_temperature", humidity: "sensor.bedroom_3_air_quality_humidity" },
   },
