@@ -3924,8 +3924,19 @@ const ROOM_EXTRA_TILES = {
     { entityId: "fan.ceiling_fan", label: "Ceiling fan · Dreo", icon: "fan", row: "lights" },
     { entityId: "media_player.bravia_k_75xr70", label: "Sony TV", icon: "tv" },
     { entityId: "media_player.chief", label: "Xbox", icon: "gamepad-2", metaEntity: "sensor.mjflanigan_now_playing" },
+    { entityId: "cover.living_room_shade", label: "Shade · SmartWings", icon: "blinds" },
+    { entityId: "fan.air_purifier", label: "Air purifier · Dreo", icon: "air-vent" },
+  ],
+  dining: [
+    { entityId: "fan.dining_room_fan", label: "Ceiling fan · Dreo", icon: "fan", row: "lights" },
   ],
 };
+// Covers are "on" when open; everything else when not off/standby.
+function extraOn(s) {
+  if (!s) return false;
+  if (s.entity_id && s.entity_id.startsWith("cover.")) return ["open", "opening"].includes(s.state);
+  return !["off", "standby", "unavailable", "unknown"].includes(s.state);
+}
 const extraStateCache = {};
 function isExtraEntity(entityId) {
   return Object.values(ROOM_EXTRA_TILES).some(list => list.some(t => t.entityId === entityId || t.metaEntity === entityId));
@@ -3933,9 +3944,10 @@ function isExtraEntity(entityId) {
 function renderExtraTile(t) {
   const s = extraStateCache[t.entityId];
   if (!s) return "";
-  const on = !["off", "standby", "unavailable", "unknown"].includes(s.state);
+  const on = extraOn(s);
   const pct = s.attributes && s.attributes.percentage;
-  const value = s.state === "unavailable" ? "Unavailable" : on ? (t.entityId.startsWith("fan.") && pct ? pct + "%" : "On") : "Off";
+  const isCover = t.entityId.startsWith("cover.");
+  const value = s.state === "unavailable" ? "Unavailable" : isCover ? (on ? "Open" : "Closed") : on ? (t.entityId.startsWith("fan.") && pct ? pct + "%" : "On") : "Off";
   const since = sinceText(s.last_changed);
   // metaEntity: a line under the name while on (the Xbox shows the game).
   const m = on && t.metaEntity ? extraStateCache[t.metaEntity] : null;
@@ -4433,9 +4445,11 @@ function wireInteractions(room) {
       const id = el.dataset.extraToggle;
       if (!window.haClient || !window.haClient.connected) return;
       const s = extraStateCache[id];
-      const on = s && !["off", "standby", "unavailable", "unknown"].includes(s.state);
+      const on = extraOn(s);
       el.classList.toggle("is-on", !on);
-      window.haClient.callService(id.split(".")[0], on ? "turn_off" : "turn_on", id).catch(handleWriteError);
+      const domain = id.split(".")[0];
+      const service = domain === "cover" ? (on ? "close_cover" : "open_cover") : (on ? "turn_off" : "turn_on");
+      window.haClient.callService(domain, service, id).catch(handleWriteError);
     });
   });
   document.querySelectorAll("[data-tv-remote]").forEach(el => {

@@ -80,6 +80,7 @@ const ROOM_ENTITY_MAP = {
   master: {
     lighting: [
       "light.h612d_1746",
+      "light.galaxy_bk_5", // Closet Light (Tuya, added 2026-11-30)
     ],
     media_player: "media_player.master_bedroom_speaker",
     tv: "media_player.master_bedroom_tv_2",
@@ -108,6 +109,8 @@ const ROOM_ENTITY_MAP = {
   dining: {
     lighting: [
       "light.dining_room_right_2",
+      "light.dining_room_dining_room_oval", // LIFX oval (2026-11-30)
+      "light.dining_room_fan_light", // Dreo fan light (2026-12-01)
     ],
     media_player: "media_player.dining_room_speaker",
     tv: "media_player.dining_room_tcl_tv",
@@ -130,7 +133,8 @@ const ROOM_ENTITY_MAP = {
   bedroom3: {
     // Rocco Ceiling's HA light entities were MQTT/Homie ghosts and are deleted
     // (neither HA nor Homey has a real light for this room, verified 2026-10-14).
-    lighting: [],
+    // 2026-12-02: the LIFX guest bath east ceiling is the nearest real light.
+    lighting: ["light.guest_bathroom_east_guest_bathroom_east_ceiling"],
     media_player: "media_player.bedroom_3_speaker",
     airQuality: { pm25: "sensor.bedroom_3_air_quality_pm25", temp: "sensor.bedroom_3_air_quality_temperature", humidity: "sensor.bedroom_3_air_quality_humidity" },
   },
