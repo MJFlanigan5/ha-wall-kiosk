@@ -5227,9 +5227,61 @@ document.getElementById("ambientTimerBtn").addEventListener("click", (e) => {
   e.stopPropagation();
   document.getElementById("timerOverlay").classList.add("visible");
 });
-document.getElementById("timerCancelBtn").addEventListener("click", stopTimer);
+// House voice timer (2026-12-02, HA 2026.12 timer list): presets create a
+// real timer on the living room Voice PE (it rings there, phone gets an
+// alert), and any voice timer shows here. HA automation
+// voice_timers_mirror copies the soonest Voice PE timer into
+// timer.voice_timer, which this card follows (same entity Kith and the
+// split-flap board read). Falls back to the local-only timer when HA is down.
+const VOICE_TIMER_ENTITY = "timer.voice_timer";
+const VOICE_TIMER_LIST = "timer_list.living_room_home_assistant_voice_0a9d1a_timers";
+let voiceTimerLive = false; // true while the card is showing an HA timer
+function syncVoiceTimer(st) {
+  const el = document.getElementById("timerCountdown");
+  if (st.state === "active" && st.attributes.finishes_at) {
+    voiceTimerLive = true;
+    if (timerAutoDismissHandle) { clearTimeout(timerAutoDismissHandle); timerAutoDismissHandle = null; }
+    timerEndAt = Date.parse(st.attributes.finishes_at);
+    document.getElementById("timerOverlay").classList.add("visible");
+    document.getElementById("timerPresets").style.display = "none";
+    el.classList.remove("done");
+    el.style.display = "";
+    if (timerTickHandle) clearInterval(timerTickHandle);
+    timerTick();
+    if (timerEndAt) timerTickHandle = setInterval(timerTick, 1000);
+  } else if (st.state === "paused") {
+    voiceTimerLive = true;
+    if (timerTickHandle) clearInterval(timerTickHandle);
+    timerTickHandle = null;
+    timerEndAt = null;
+    const [h, m, s] = String(st.attributes.remaining || "0:0:0").split(":").map(Number);
+    document.getElementById("timerOverlay").classList.add("visible");
+    document.getElementById("timerPresets").style.display = "none";
+    el.style.display = "";
+    el.textContent = `${timerFormatMMSS(h * 3600 + m * 60 + s)} paused`;
+  } else if (voiceTimerLive) {
+    voiceTimerLive = false;
+    // Finished: let the tick show 0:00 + beep. Cancelled early: close the card.
+    if (!timerEndAt || timerEndAt - Date.now() > 3000) stopTimer();
+  }
+}
+document.getElementById("timerCancelBtn").addEventListener("click", () => {
+  if (voiceTimerLive && window.haClient && window.haClient.connected) {
+    window.haClient.callService("script", "turn_on", "script.voice_timer_cancel_all").catch(handleWriteError);
+  }
+  voiceTimerLive = false;
+  stopTimer();
+});
 document.querySelectorAll("[data-timer-preset]").forEach(btn => {
-  btn.addEventListener("click", () => startTimer(+btn.dataset.timerPreset));
+  btn.addEventListener("click", () => {
+    const seconds = +btn.dataset.timerPreset;
+    if (window.haClient && window.haClient.connected) {
+      window.haClient.callService("timer_list", "create_timer", VOICE_TIMER_LIST, { duration: { seconds } })
+        .catch(err => { handleWriteError(err); startTimer(seconds); });
+    } else {
+      startTimer(seconds);
+    }
+  });
 });
 
 // --- Admin Mode config layer (2026-08-05) ---
@@ -5476,6 +5528,7 @@ async function initLiveData() {
     if (label) label.lastChild.textContent = isConnected ? "All systems normal" : "Disconnected — reconnecting...";
     if (isConnected) {
       hydrateStatesFromHA(client).then(render).catch(err => console.error("HA state hydration failed:", err));
+      client.getStates().then(ss => { const t = ss.find(s => s.entity_id === VOICE_TIMER_ENTITY); if (t) syncVoiceTimer(t); }).catch(() => {});
     }
   });
 
@@ -5485,6 +5538,7 @@ async function initLiveData() {
       // (or from a Homey Flow / voice) reloads the panel, so a stuck page
       // can be recovered without walking to the Guided Access iPad.
       if (entityId === "input_button.foyer_reload") { location.reload(); return; }
+      if (entityId === VOICE_TIMER_ENTITY) { syncVoiceTimer(newState); return; }
       if (entityId === SECURITY_PORCH_ENTITY) {
         extraStateCache[entityId] = newState;
         if (currentRoom === "security" && securityCameraFullscreen === null) renderSecurityContent();
