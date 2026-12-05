@@ -3290,7 +3290,7 @@ async function refreshHealthBody() {
   try { findings = await runHealthChecks(); } catch (e) { console.error(e); return; }
   healthLastFindings = findings;
   healthLastCheckedAt = Date.now();
-  jobsChecks = await fetchJobsChecks();
+  [jobsChecks, gatusServices] = await Promise.all([fetchJobsChecks(), fetchGatusServices()]);
   const countChanged = findings.length !== healthFindingCount;
   healthFindingCount = findings.length;
   if (countChanged) renderRail();
@@ -3312,7 +3312,7 @@ function escapeHealthText(s) {
 // (tap to list its findings), then what's fine. The "good" row only lists
 // what Foyer can check itself; restart actions aren't offered because
 // Foyer has no safe API for them.
-let healthOpenSystem = null; // "ha" | "homey" | "jobs" | null
+let healthOpenSystem = null; // "ha" | "homey" | "jobs" | "services" | null
 
 // Scheduled jobs tile: every cron job / LaunchAgent / TrueNAS job reports to
 // Healthchecks (LXC 109). nginx adds a read-only key at /jobs/checks; null
@@ -3352,6 +3352,40 @@ function renderJobsList() {
       </div>`).join("")}</div>`;
 }
 
+// Services tile: Gatus on the radio Pi checks every service each minute.
+// nginx proxies its read-only status API at /services/statuses; null when
+// the proxy isn't configured or Gatus doesn't answer.
+let gatusServices = null;
+async function fetchGatusServices() {
+  try {
+    const r = await fetch("/services/statuses", { credentials: "same-origin", cache: "no-store" });
+    if (!r.ok) return null;
+    const list = await r.json();
+    return Array.isArray(list) ? list.map(e => {
+      const res = e.results || [];
+      const last = res.length ? res[res.length - 1] : null;
+      return { name: e.name, group: e.group || "", up: last ? !!last.success : null, ms: last && last.duration ? Math.round(last.duration / 1e6) : null };
+    }) : null;
+  } catch (e) { return null; }
+}
+function renderServicesTile() {
+  if (!gatusServices) return "";
+  const bad = gatusServices.filter(s => s.up === false);
+  return `<div class="dc-card rg-tile up-s2 ${bad.length ? "up-warn" : "up-ok"} ${healthOpenSystem === "services" ? "up-open" : ""}" data-up-tap data-health-sys="services">
+      <div class="rg-name">Services</div>
+      <div class="rg-val">${bad.length ? `${bad.length} of ${gatusServices.length} down` : `All ${gatusServices.length} up`}</div>
+      <div class="rg-name up-clamp">${bad.slice(0, 3).map(s => escapeHealthText(s.name)).join(", ") || "Tap to see every service"}</div>
+    </div>`;
+}
+function renderServicesList() {
+  const rows = [...gatusServices].sort((a, b) => (a.up === false ? 0 : 1) - (b.up === false ? 0 : 1) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+  return `<div class="kv-section" style="margin-top:14px">${rows.map(s => `
+      <div class="kv-row">
+        <div class="kv-left"><span class="up-dot" style="background:${s.up === false ? "#ef6b6b" : s.up ? "#5fd38a" : "#8b8d94"}"></span><div class="kv-name">${escapeHealthText(s.name)}</div></div>
+        <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${s.up === false ? "Down" : s.up ? "Up" : "No result yet"}${s.ms != null ? ` · ${s.ms} ms` : ""}${s.group ? ` · ${escapeHealthText(s.group)}` : ""}</div>
+      </div>`).join("")}</div>`;
+}
+
 function renderHealthBodyDom() {
   const body = document.getElementById("healthBody");
   if (!body) return;
@@ -3373,8 +3407,9 @@ function renderHealthBodyDom() {
   const dot = (ok, text) => `<span class="up-dot" style="background:${ok ? "#5fd38a" : "#ef6b6b"}"></span>${text}`;
   const haUp = !!(window.haClient && window.haClient.connected);
   const homeyUp = !!window.homeyClient && homeyHealthScore != null;
-  const open = healthOpenSystem && healthOpenSystem !== "jobs" ? sys(healthOpenSystem) : [];
+  const open = healthOpenSystem && healthOpenSystem !== "jobs" && healthOpenSystem !== "services" ? sys(healthOpenSystem) : [];
   const jobsTile = renderJobsTile();
+  const servicesTile = renderServicesTile();
   body.innerHTML = `
     <div class="room-grid up-grid">
       <div class="dc-card rg-tile up-s2 up-r2 up-score">
@@ -3385,7 +3420,8 @@ function renderHealthBodyDom() {
       ${sysTile("homey", "Homey")}
       ${sysTile("ha", "Home Assistant")}
       ${jobsTile}
-      <div class="dc-card rg-tile ${jobsTile ? "up-s2" : "up-s4"}"><div class="rg-label up-inline">Good</div>
+      ${servicesTile}
+      <div class="dc-card rg-tile ${jobsTile && servicesTile ? "up-s6" : jobsTile || servicesTile ? "up-s2" : "up-s4"}"><div class="rg-label up-inline">Good</div>
         <div class="up-good">${dot(haUp, "HA connected")}${dot(homeyUp, "Homey answering")}${!isNaN(haScore) ? dot(haScore >= 60, `HA score ${Math.round(haScore)}`) : ""}${homeyHealthScore != null ? dot(homeyHealthScore >= 60, `Homey score ${Math.round(homeyHealthScore)}`) : ""}</div></div>
     </div>
     ${open.length ? `<div class="kv-section" style="margin-top:14px">${open.map(f => `
@@ -3393,7 +3429,8 @@ function renderHealthBodyDom() {
         <div class="kv-left"><div class="kv-icon">${ico(f.icon, "i18")}</div><div class="kv-name">${escapeHealthText(f.title)}${f.isNew ? ` <span class="badge fault">NEW</span>` : ""}</div></div>
         <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${escapeHealthText(f.detail)}</div>
       </div>`).join("")}</div>` : ""}
-    ${healthOpenSystem === "jobs" && jobsChecks ? renderJobsList() : ""}`;
+    ${healthOpenSystem === "jobs" && jobsChecks ? renderJobsList() : ""}
+    ${healthOpenSystem === "services" && gatusServices ? renderServicesList() : ""}`;
   icons(body);
   body.querySelectorAll("[data-health-sys]").forEach(el => el.addEventListener("click", () => {
     healthOpenSystem = healthOpenSystem === el.dataset.healthSys ? null : el.dataset.healthSys;

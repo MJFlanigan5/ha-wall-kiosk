@@ -115,6 +115,24 @@ else
   rm -f /etc/nginx/healthchecks.conf
 fi
 
+# Gatus (radio-pi) proxy for the Health page's Services tile. No key; GET only.
+if [ -n "$GATUS_URL" ]; then
+  case "$GATUS_URL" in
+    *[!A-Za-z0-9_:/.-]*) echo "ERROR: GATUS_URL contains unexpected characters." >&2; exit 1;;
+  esac
+  cat > /etc/nginx/healthchecks-gatus.conf <<EOF
+location = /services/statuses {
+    limit_except GET { deny all; }
+    proxy_pass $GATUS_URL/api/v1/endpoints/statuses;
+    proxy_read_timeout 15s;
+    add_header Cache-Control "no-store";
+}
+EOF
+  echo "Gatus proxy enabled."
+else
+  rm -f /etc/nginx/healthchecks-gatus.conf
+fi
+
 python3 /setup-server.py &
 
 exec "$@"

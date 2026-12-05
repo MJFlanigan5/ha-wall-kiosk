@@ -19,6 +19,7 @@ services:
       FOYER_HOMEY_TOKEN: ${FOYER_HOMEY_TOKEN:-}
       HEALTHCHECKS_URL: ${HEALTHCHECKS_URL:-}
       HEALTHCHECKS_READONLY_KEY: ${HEALTHCHECKS_READONLY_KEY:-}
+      GATUS_URL: ${GATUS_URL:-}
     volumes:
       # Without this, the login only ever lived in the container's own
       # writable layer — every redeploy (docker compose up --build,
