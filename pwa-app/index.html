@@ -3304,10 +3304,6 @@ async function refreshHealthBody() {
 // surfaces raw log/device text that a LAN device could influence. Escaped
 // here rather than adding a file-wide helper, since nothing else in this
 // codebase currently needs it.
-function escapeHealthText(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
 // Health page (2026-11-11 redesign): score first, then one tile per system
 // (tap to list its findings), then what's fine. The "good" row only lists
 // what Foyer can check itself; restart actions aren't offered because
@@ -3338,7 +3334,7 @@ function renderJobsTile() {
   return `<div class="dc-card rg-tile up-s2 ${bad.length ? "up-warn" : "up-ok"} ${healthOpenSystem === "jobs" ? "up-open" : ""}" data-up-tap data-health-sys="jobs">
       <div class="rg-name">Scheduled jobs</div>
       <div class="rg-val">${bad.length ? `${bad.length} of ${active} failing or late` : `All ${active} on time`}</div>
-      <div class="rg-name up-clamp">${bad.slice(0, 3).map(c => escapeHealthText(c.name)).join(", ") || "Tap to see every job"}</div>
+      <div class="rg-name up-clamp">${bad.slice(0, 3).map(c => esc(c.name)).join(", ") || "Tap to see every job"}</div>
     </div>`;
 }
 function renderJobsList() {
@@ -3347,8 +3343,8 @@ function renderJobsList() {
   const rows = [...jobsChecks].sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.name.localeCompare(b.name));
   return `<div class="kv-section" style="margin-top:14px">${rows.map(c => `
       <div class="kv-row">
-        <div class="kv-left"><span class="up-dot" style="background:${jobProblem(c) ? "#ef6b6b" : c.status === "up" || c.status === "started" ? "#5fd38a" : "#8b8d94"}"></span><div class="kv-name">${escapeHealthText(c.name)}</div></div>
-        <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${label[c.status] || escapeHealthText(c.status)} · ${jobAgo(c.last_ping)} · ${escapeHealthText((c.tags || "").split(" ")[0])}${c.schedule ? ` · ${escapeHealthText(c.schedule)}` : ""}</div>
+        <div class="kv-left"><span class="up-dot" style="background:${jobProblem(c) ? "#ef6b6b" : c.status === "up" || c.status === "started" ? "#5fd38a" : "#8b8d94"}"></span><div class="kv-name">${esc(c.name)}</div></div>
+        <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${label[c.status] || esc(c.status)} · ${jobAgo(c.last_ping)} · ${esc((c.tags || "").split(" ")[0])}${c.schedule ? ` · ${esc(c.schedule)}` : ""}</div>
       </div>`).join("")}</div>`;
 }
 
@@ -3374,15 +3370,15 @@ function renderServicesTile() {
   return `<div class="dc-card rg-tile up-s2 ${bad.length ? "up-warn" : "up-ok"} ${healthOpenSystem === "services" ? "up-open" : ""}" data-up-tap data-health-sys="services">
       <div class="rg-name">Services</div>
       <div class="rg-val">${bad.length ? `${bad.length} of ${gatusServices.length} down` : `All ${gatusServices.length} up`}</div>
-      <div class="rg-name up-clamp">${bad.slice(0, 3).map(s => escapeHealthText(s.name)).join(", ") || "Tap to see every service"}</div>
+      <div class="rg-name up-clamp">${bad.slice(0, 3).map(s => esc(s.name)).join(", ") || "Tap to see every service"}</div>
     </div>`;
 }
 function renderServicesList() {
   const rows = [...gatusServices].sort((a, b) => (a.up === false ? 0 : 1) - (b.up === false ? 0 : 1) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
   return `<div class="kv-section" style="margin-top:14px">${rows.map(s => `
       <div class="kv-row">
-        <div class="kv-left"><span class="up-dot" style="background:${s.up === false ? "#ef6b6b" : s.up ? "#5fd38a" : "#8b8d94"}"></span><div class="kv-name">${escapeHealthText(s.name)}</div></div>
-        <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${s.up === false ? "Down" : s.up ? "Up" : "No result yet"}${s.ms != null ? ` · ${s.ms} ms` : ""}${s.group ? ` · ${escapeHealthText(s.group)}` : ""}</div>
+        <div class="kv-left"><span class="up-dot" style="background:${s.up === false ? "#ef6b6b" : s.up ? "#5fd38a" : "#8b8d94"}"></span><div class="kv-name">${esc(s.name)}</div></div>
+        <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${s.up === false ? "Down" : s.up ? "Up" : "No result yet"}${s.ms != null ? ` · ${s.ms} ms` : ""}${s.group ? ` · ${esc(s.group)}` : ""}</div>
       </div>`).join("")}</div>`;
 }
 
@@ -3401,7 +3397,7 @@ function renderHealthBodyDom() {
     return `<div class="dc-card rg-tile up-s2 ${items.length ? "up-warn" : "up-ok"} ${healthOpenSystem === id ? "up-open" : ""}" data-up-tap data-health-sys="${id}">
       <div class="rg-name">${label}</div>
       <div class="rg-val">${items.length ? `${items.length} issue${items.length === 1 ? "" : "s"}${fresh ? ` · ${fresh} new` : ""}` : "All clear"}</div>
-      <div class="rg-name up-clamp">${items.slice(0, 3).map(f => escapeHealthText(f.title)).join(", ") || "Nothing flagged"}</div>
+      <div class="rg-name up-clamp">${items.slice(0, 3).map(f => esc(f.title)).join(", ") || "Nothing flagged"}</div>
     </div>`;
   };
   const dot = (ok, text) => `<span class="up-dot" style="background:${ok ? "#5fd38a" : "#ef6b6b"}"></span>${text}`;
@@ -3426,8 +3422,8 @@ function renderHealthBodyDom() {
     </div>
     ${open.length ? `<div class="kv-section" style="margin-top:14px">${open.map(f => `
       <div class="kv-row">
-        <div class="kv-left"><div class="kv-icon">${ico(f.icon, "i18")}</div><div class="kv-name">${escapeHealthText(f.title)}${f.isNew ? ` <span class="badge fault">NEW</span>` : ""}</div></div>
-        <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${escapeHealthText(f.detail)}</div>
+        <div class="kv-left"><div class="kv-icon">${ico(f.icon, "i18")}</div><div class="kv-name">${esc(f.title)}${f.isNew ? ` <span class="badge fault">NEW</span>` : ""}</div></div>
+        <div class="kv-value" style="text-align:right;max-width:55%;opacity:0.75;font-size:13px;font-weight:400">${esc(f.detail)}</div>
       </div>`).join("")}</div>` : ""}
     ${healthOpenSystem === "jobs" && jobsChecks ? renderJobsList() : ""}
     ${healthOpenSystem === "services" && gatusServices ? renderServicesList() : ""}`;
@@ -5563,6 +5559,8 @@ async function hydrateStatesFromHA(client) {
   }
   const sunState = stateById.get(SUN_ENTITY);
   if (sunState) applyNightMode(sunState.state === "below_horizon");
+  const timer = stateById.get(VOICE_TIMER_ENTITY);
+  if (timer) syncVoiceTimer(timer);
   client.watchEntities(foyerWatchList());
 }
 
@@ -5597,7 +5595,6 @@ async function initLiveData() {
     if (label) label.lastChild.textContent = isConnected ? "All systems normal" : "Disconnected — reconnecting...";
     if (isConnected) {
       hydrateStatesFromHA(client).then(render).catch(err => console.error("HA state hydration failed:", err));
-      client.getStates().then(ss => { const t = ss.find(s => s.entity_id === VOICE_TIMER_ENTITY); if (t) syncVoiceTimer(t); }).catch(() => {});
     }
   });
 
