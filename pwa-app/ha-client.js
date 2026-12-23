@@ -157,7 +157,8 @@ class HAClient {
           return;
         }
 
-        if (msg.type === "event" && msg.id === this._entSubId && msg.event) {
+        // The subscription being replaced keeps counting until the new one's snapshot arrives.
+        if (msg.type === "event" && msg.event && (msg.id === this._entSubId || this._dropAfterSnapshot?.includes(msg.id))) {
           this._onEntities(msg.event);
           return;
         }
