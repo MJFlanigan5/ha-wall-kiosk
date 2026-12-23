@@ -2149,7 +2149,7 @@ function renderHero(room) {
   const mediaCard = (room.media && room.media.entityId) ? `<div class="ambient-card hero-status-card ${room.media.playing ? "is-on" : ""}" data-hero-jump="music">
     ${ico("music", "ambient-card-icon")}
     <div class="ambient-card-label">Music</div>
-    <div class="ambient-card-value">${room.media.playing ? room.media.track : "Not playing"}</div>
+    <div class="ambient-card-value">${room.media.playing ? esc(room.media.track) : "Not playing"}</div>
   </div>` : "";
 
   const tvCard = (room.tv && room.tv.entityId) ? `<div class="ambient-card hero-status-card ${room.tv.on ? "is-on" : ""}" data-hero-jump="tv">
@@ -2455,8 +2455,8 @@ function renderMediaNowPlaying(room) {
       <div style="display:flex; gap:18px; align-items:center; margin-top:14px">
         <div class="music-art" style="width:88px; height:88px; margin-bottom:0; flex-shrink:0">${ico("music", "i24")}</div>
         <div style="flex:1; min-width:0">
-          <div class="music-track-title" style="font-size:16px">${m.track}</div>
-          ${m.artist ? `<div class="media-artist" style="margin-bottom:0">${m.artist}</div>` : ""}
+          <div class="music-track-title" style="font-size:16px">${esc(m.track)}</div>
+          ${m.artist ? `<div class="media-artist" style="margin-bottom:0">${esc(m.artist)}</div>` : ""}
         </div>
       </div>
       <div class="music-scrub-row" style="margin-top:18px">
@@ -6718,8 +6718,8 @@ function renderAmbientActions() {
     <div class="ambient-card-header">
       ${ico("music", "ambient-card-icon")}
     </div>
-    <div class="ambient-card-primary">${playingRoom ? (playingRoom.media.playing ? playingRoom.media.track : "Paused") : "Nothing playing"}</div>
-    <div class="ambient-card-sub">${playingRoom ? playingRoom.media.name : "Music"}</div>
+    <div class="ambient-card-primary">${playingRoom ? (playingRoom.media.playing ? esc(playingRoom.media.track) : "Paused") : "Nothing playing"}</div>
+    <div class="ambient-card-sub">${playingRoom ? esc(playingRoom.media.name) : "Music"}</div>
     ${transport}
   </div>`;
 

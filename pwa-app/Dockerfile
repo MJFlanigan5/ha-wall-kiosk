@@ -30,7 +30,7 @@ EXPOSE 80
 # only listens on 0.0.0.0:80 (IPv4), not [::]:80, so every check failed
 # with "Connection refused" despite the app being genuinely reachable over
 # real (IPv4) traffic the whole time.
-HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1/healthz && wget -q -O /dev/null http://127.0.0.1:8081/login || exit 1
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["nginx", "-g", "daemon off;"]

@@ -234,7 +234,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _start_session(self):
         token = secrets.token_urlsafe(32)
-        SESSIONS[token] = time.time() + SESSION_TTL
+        now = time.time()
+        for t in [t for t, exp in SESSIONS.items() if exp < now]:
+            del SESSIONS[t]
+        SESSIONS[token] = now + SESSION_TTL
         save_sessions(SESSIONS)
         return token
 

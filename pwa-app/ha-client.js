@@ -74,9 +74,13 @@ class HAClient {
     // of opening a second socket.
     if (this._connectPromise) return this._connectPromise;
 
+    if (this.authRejected) return Promise.reject(new Error("HA token rejected"));
     this._connectPromise = new Promise((resolve, reject) => {
       const ws = new WebSocket(this.url);
       this.ws = ws;
+      // No auth_ok within 15 s (tunnel stall): close it so onclose settles this attempt
+      // and schedules a retry, instead of leaving every later connect() waiting forever.
+      const handshake = setTimeout(() => { if (ws === this.ws && !this.connected) try { ws.close(); } catch {} }, 15000);
 
       ws.onopen = () => {
         // wait for auth_required before sending auth
@@ -108,6 +112,7 @@ class HAClient {
         }
 
         if (msg.type === "auth_ok") {
+          clearTimeout(handshake);
           this._setConnected(true);
           this._reconnectDelay = 1000;
           this._subscribeStateChanged();
@@ -134,6 +139,10 @@ class HAClient {
         }
 
         if (msg.type === "auth_invalid") {
+          // A rotated or revoked token: retrying every 30 s forever only piles up
+          // failed logins in HA (and risks an IP ban). Stop until the page reloads.
+          clearTimeout(handshake);
+          this.authRejected = true;
           this._setConnected(false);
           reject(new Error("HA auth failed: " + msg.message));
           return;
@@ -168,6 +177,7 @@ class HAClient {
   }
 
   _scheduleReconnect() {
+    if (this.authRejected) return;
     this._reconnectTimer = setTimeout(() => {
       this._reconnectTimer = null;
       this.connect().catch(() => {});
