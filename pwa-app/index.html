@@ -5563,6 +5563,24 @@ async function hydrateStatesFromHA(client) {
   }
   const sunState = stateById.get(SUN_ENTITY);
   if (sunState) applyNightMode(sunState.state === "below_horizon");
+  client.watchEntities(foyerWatchList());
+}
+
+// Every entity the onStateChanged handler in initLiveData reacts to. The socket only
+// carries changes for these, so add an entity here when the handler learns a new one.
+function foyerWatchList() {
+  return [
+    "input_button.foyer_reload", VOICE_TIMER_ENTITY, SECURITY_PORCH_ENTITY, SPLITFLAP_TV,
+    ...Object.values(THERMO_HA), ...SECURITY_EVENT_SOURCES.map(x => x.entityId),
+    ...Object.values(ROOM_EXTRA_TILES).flatMap(list => list.flatMap(t => [t.entityId, t.metaEntity])),
+    ...Object.values(SONOS_LR), ...entityLocations.keys(), ...mediaEntityLocations.keys(),
+    ...tvEntityLocations.keys(), ...airQualityEntityLocations.keys(),
+    AMBIENT_POWER_ENTITY, AMBIENT_SOLAR_ENTITY, AMBIENT_BATTERY_ENTITY, AMBIENT_GRID_ENTITY,
+    AMBIENT_BATTERY_PCT_ENTITY, AMBIENT_HOME_USAGE_ENTITY, AMBIENT_ALARM_ENTITY, WEATHER_ENTITY,
+    AMBIENT_KITCHEN_TEMP_ENTITY, AMBIENT_WATER_USAGE_ENTITY, AMBIENT_WATER_FLOW_ENTITY,
+    HEALTH_SCORE_ENTITY, ...AMBIENT_PACKAGE_ENTITIES,
+    WATER_HEATER_ENTITY, WATER_HEATER_RECIRC_ENTITY, WATER_HEATER_FLOW_ENTITY, SUN_ENTITY,
+  ];
 }
 
 async function initLiveData() {
@@ -6401,6 +6419,7 @@ async function refreshAfterAdminChange(map) {
     } catch (e) { console.error(e); }
   }
   populateRoomsFromMap(map, statesById);
+  if (window.haClient) window.haClient.watchEntities(foyerWatchList()); // rooms changed: new lights to watch
   if (document.getElementById("ambientOverlay").classList.contains("visible")) renderAmbientActions();
   if (ROOM_ORDER.includes(currentRoom)) renderContent();
   await renderAdminRoomList();

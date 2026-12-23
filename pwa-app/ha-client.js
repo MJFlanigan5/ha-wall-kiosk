@@ -115,7 +115,9 @@ class HAClient {
           clearTimeout(handshake);
           this._setConnected(true);
           this._reconnectDelay = 1000;
-          this._subscribeStateChanged();
+          this._allSubId = this._entSubId = null;
+          if (this._watchIds) this._subscribeWatched(); // reconnect: straight to the short list
+          else this._subscribeStateChanged();
           // Heartbeat (2026-11-23): after a Wi-Fi roam the socket can stay
           // half-open with no close event, showing frozen states for hours.
           // No pong within 10 s means the socket is dead: close it and reconnect.
@@ -149,8 +151,14 @@ class HAClient {
         }
 
         if (msg.type === "event" && msg.event?.event_type === "state_changed") {
+          if (msg.id !== this._allSubId) return; // a whole-house subscription already being replaced
           const { entity_id, new_state } = msg.event.data;
           for (const fn of this.stateListeners) fn(entity_id, new_state);
+          return;
+        }
+
+        if (msg.type === "event" && msg.id === this._entSubId && msg.event) {
+          this._onEntities(msg.event);
           return;
         }
 
@@ -212,7 +220,61 @@ class HAClient {
   }
 
   _subscribeStateChanged() {
+    this._allSubId = this.msgId;
     this._send({ type: "subscribe_events", event_type: "state_changed" }).catch(() => {});
+  }
+
+  // Only the entities the page shows (2026-12-23): the whole-house state_changed
+  // stream is mostly sensors Foyer never uses. The page passes its list after each
+  // hydration; until the new subscription's first snapshot arrives the old one keeps
+  // delivering, so no change is missed while switching.
+  watchEntities(ids) {
+    const list = [...new Set(ids.filter(Boolean))].sort();
+    if (this._watchIds && list.join() === this._watchIds.join()) return;
+    this._watchIds = list;
+    if (this.connected) this._subscribeWatched();
+  }
+
+  _subscribeWatched() {
+    const old = this._entSubId;
+    this._entSubId = this.msgId;
+    this._entSnapshot = false;
+    this._send({ type: "subscribe_entities", entity_ids: this._watchIds }).catch(() => {});
+    this._dropAfterSnapshot = [this._allSubId, old].filter(id => id != null);
+  }
+
+  // Compressed subscribe_entities format: a = full states (first message),
+  // c = diffs ("+" changed fields, "-" removed attributes), r = removed entities.
+  _onEntities(ev) {
+    this._ents = this._ents || new Map();
+    const full = (id, s) => ({ entity_id: id, state: s.s, attributes: s.a || {},
+      last_changed: new Date(s.lc * 1000).toISOString(), last_updated: new Date((s.lu || s.lc) * 1000).toISOString() });
+    if (ev.a) {
+      for (const [id, s] of Object.entries(ev.a)) this._ents.set(id, full(id, s));
+      if (!this._entSnapshot) {
+        // The first snapshot is not a change (the page hydrates from get_states);
+        // now the old subscriptions can go.
+        this._entSnapshot = true;
+        for (const sub of this._dropAfterSnapshot || []) this._send({ type: "unsubscribe_events", subscription: sub }).catch(() => {});
+        if (this._dropAfterSnapshot?.includes(this._allSubId)) this._allSubId = null;
+        this._dropAfterSnapshot = [];
+      } else {
+        for (const id of Object.keys(ev.a)) for (const fn of this.stateListeners) fn(id, this._ents.get(id));
+      }
+    }
+    for (const [id, d] of Object.entries(ev.c || {})) {
+      const cur = this._ents.get(id);
+      if (!cur) continue;
+      const add = d["+"] || {};
+      const next = { ...cur, attributes: { ...cur.attributes, ...(add.a || {}) } };
+      for (const k of d["-"]?.a || []) delete next.attributes[k];
+      if ("s" in add) next.state = add.s;
+      if (add.lc) next.last_changed = next.last_updated = new Date(add.lc * 1000).toISOString();
+      if (add.lu) next.last_updated = new Date(add.lu * 1000).toISOString();
+      this._ents.set(id, next);
+      for (const fn of this.stateListeners) fn(id, next);
+    }
+    for (const id of ev.r || []) { this._ents.delete(id); for (const fn of this.stateListeners) fn(id, null); }
   }
 
   async getStates() {
